@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0f1219;
+    color: #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+
+  /* 透明胶囊窗口模式 */
+  html.capsule-mode,
+  html.capsule-mode body,
+  html.capsule-mode #root {
+    background-color: transparent !important;
+  }
+}
+
+.mono {
+  font-family: "JetBrains Mono", "SF Mono", Menlo, Monaco, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 极细哑光暗色滚动条 */
+.thin-sb::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.thin-sb::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+}
+.thin-sb::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 磨砂哑光克制质感控件（杜绝高光渐变与原生亮面 select） */
+.matte-btn {
+  background-color: #1f2432;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.matte-btn:hover {
+  background-color: #272d3d;
+  color: #f1f5f9;
+}
+.matte-btn-active {
+  background-color: #283348;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #f1f5f9;
+}
+.matte-input {
+  background-color: #10131b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+}
+.matte-input:focus {
+  border-color: rgba(56, 189, 248, 0.55);
+  outline: none;
+}
+
+@keyframes recPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.rec-dot {
+  animation: recPulse 1.1s infinite ease-in-out;
+}

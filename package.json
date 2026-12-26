@@ -1,0 +1,33 @@
+{
+  "name": "clipdesk",
+  "private": true,
+  "version": "0.1.0",
+  "description": "macOS 一站式轻量录屏、多轨剪辑与云端自动字幕工作台（Tauri v2 + Rust + React）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:dev": "MACOSX_DEPLOYMENT_TARGET=14.0 tauri dev",
+    "tauri:build": "MACOSX_DEPLOYMENT_TARGET=14.0 tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.2.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.6"
+  }
+}

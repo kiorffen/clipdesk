@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>ClipDesk 需要访问摄像头，用于在录屏时独立录制画中画人像轨道。</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>ClipDesk 需要访问麦克风，用于独立录制旁白人声并生成自动字幕。</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>ClipDesk 需要屏幕录制权限，用于通过 ScreenCaptureKit 采集您的桌面或指定窗口画面与系统音频。</string>
+</dict>
+</plist>
