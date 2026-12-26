@@ -1108,15 +1108,25 @@ char *clipdesk_list_sources(void) {
 
                 BOOL isFullScreen = NO;
                 for (SCDisplay *d in content.displays) {
-                    if (fabs(w.frame.size.width - (CGFloat)d.width) <= 8.0 &&
-                        fabs(w.frame.size.height - (CGFloat)d.height) <= 8.0) {
+                    CGRect df = d.frame;
+                    BOOL matchFull = fabs(w.frame.size.width - df.size.width) <= 8.0 &&
+                                     fabs(w.frame.size.height - df.size.height) <= 8.0;
+                    // 兼容 Chrome / Edge / Safari 等“全屏显示工具栏”时内容窗顶部偏移（如 y=81, h=999 -> 81+999=1080）
+                    BOOL matchFullWithToolbar = fabs(w.frame.origin.x - df.origin.x) <= 8.0 &&
+                                                fabs(w.frame.size.width - df.size.width) <= 8.0 &&
+                                                w.frame.origin.y >= df.origin.y &&
+                                                w.frame.origin.y <= df.origin.y + 120.0 &&
+                                                fabs((w.frame.origin.y + w.frame.size.height) - (df.origin.y + df.size.height)) <= 8.0;
+                    if (matchFull || matchFullWithToolbar) {
                         isFullScreen = YES;
                         break;
                     }
                 }
 
                 // 过滤掉非全屏且非当前屏且无标题的 500×500 幽灵占位窗
-                if (!w.isOnScreen && !isFullScreen && rawTitle.length == 0) continue;
+                if (!w.isOnScreen && !isFullScreen && rawTitle.length == 0 &&
+                    fabs(w.frame.size.width - 500.0) <= 2.0 &&
+                    fabs(w.frame.size.height - 500.0) <= 2.0) continue;
                 NSString *title = rawTitle.length > 0 ? rawTitle : appName;
 
                 NSDictionary *item = @{
@@ -1125,7 +1135,8 @@ char *clipdesk_list_sources(void) {
                     @"appName": appName,
                     @"width": @((NSInteger)w.frame.size.width),
                     @"height": @((NSInteger)w.frame.size.height),
-                    @"isFullScreen": @(isFullScreen)
+                    @"isFullScreen": @(isFullScreen),
+                    @"_pid": @(w.owningApplication.processID)
                 };
 
                 if (isFullScreen) {
@@ -1138,24 +1149,46 @@ char *clipdesk_list_sources(void) {
             }
         }
 
-        // 当 ClipDesk 自身处于全屏 Space 时，普通桌面的窗口都会落入 otherSpaceWins，
-        // 按窗口面积降序排列并保留最多 50 个，确保所有常用主窗口都在前列
-        [otherSpaceWins sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            NSInteger areaA = [a[@"width"] integerValue] * [a[@"height"] integerValue];
-            NSInteger areaB = [b[@"width"] integerValue] * [b[@"height"] integerValue];
-            if (areaA > areaB) return NSOrderedAscending;
-            if (areaA < areaB) return NSOrderedDescending;
-            return NSOrderedSame;
-        }];
-
+        // 严格过滤已关闭但被 App 滞留在 WindowServer 的离屏幽灵窗口（例如播放器关闭后仅隐藏的历史子窗）：
+        // 1) 当 ClipDesk 处于普通桌面时（onScreenWins 非空），只展示「独立全屏 Space 窗口」+「当前桌面真实可见窗口」，彻底杜绝隐藏历史窗刷屏；
+        // 2) 当 ClipDesk 自身处于独立全屏 Space 时（onScreenWins 为空），才从 otherSpaceWins 按进程去重兜底，每个 App 仅保留面积最大的 1 个主窗。
         NSMutableArray *windows = [NSMutableArray array];
-        [windows addObjectsFromArray:fullScreenWins];
-        [windows addObjectsFromArray:onScreenWins];
-        NSUInteger maxOther = 50;
-        if (otherSpaceWins.count > maxOther) {
-            [windows addObjectsFromArray:[otherSpaceWins subarrayWithRange:NSMakeRange(0, maxOther)]];
-        } else {
-            [windows addObjectsFromArray:otherSpaceWins];
+        NSMutableSet<NSNumber *> *seenPids = [NSMutableSet set];
+        for (NSDictionary *it in fullScreenWins) {
+            [seenPids addObject:it[@"_pid"]];
+            NSMutableDictionary *clean = [it mutableCopy];
+            [clean removeObjectForKey:@"_pid"];
+            [windows addObject:clean];
+        }
+        for (NSDictionary *it in onScreenWins) {
+            [seenPids addObject:it[@"_pid"]];
+            NSMutableDictionary *clean = [it mutableCopy];
+            [clean removeObjectForKey:@"_pid"];
+            [windows addObject:clean];
+        }
+        if (onScreenWins.count == 0 && otherSpaceWins.count > 0) {
+            [otherSpaceWins sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                NSInteger areaA = [a[@"width"] integerValue] * [a[@"height"] integerValue];
+                NSInteger areaB = [b[@"width"] integerValue] * [b[@"height"] integerValue];
+                if (areaA > areaB) return NSOrderedAscending;
+                if (areaA < areaB) return NSOrderedDescending;
+                // 同面积时优先保留更早创建的应用主窗口（避免选中关闭后滞留的历史子窗口）
+                uint32_t idA = [a[@"id"] unsignedIntValue];
+                uint32_t idB = [b[@"id"] unsignedIntValue];
+                if (idA < idB) return NSOrderedAscending;
+                if (idA > idB) return NSOrderedDescending;
+                return NSOrderedSame;
+            }];
+            NSUInteger addedOther = 0;
+            for (NSDictionary *it in otherSpaceWins) {
+                NSNumber *pidNum = it[@"_pid"];
+                if ([seenPids containsObject:pidNum]) continue;
+                [seenPids addObject:pidNum];
+                NSMutableDictionary *clean = [it mutableCopy];
+                [clean removeObjectForKey:@"_pid"];
+                [windows addObject:clean];
+                if (++addedOther >= 15) break;
+            }
         }
 
         AVCaptureDeviceDiscoverySession *camSess = [AVCaptureDeviceDiscoverySession
