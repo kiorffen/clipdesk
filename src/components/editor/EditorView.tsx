@@ -12,6 +12,7 @@ import {
   FolderPlus,
   Loader2,
   Pause,
+  Pencil,
   Play,
   Plus,
   Radio,
@@ -52,6 +53,36 @@ function fmtTime(sec: number): string {
   const rem = String(Math.floor(s % 60)).padStart(2, "0");
   const d = Math.floor((s % 1) * 10);
   return `${m}:${rem}.${d}`;
+}
+
+function fmtShortClock(ts: number): string {
+  const dt = new Date(ts);
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function fmtFullDateTime(ts: number): string {
+  const dt = new Date(ts);
+  const mo = String(dt.getMonth() + 1).padStart(2, "0");
+  const da = String(dt.getDate()).padStart(2, "0");
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  const ss = String(dt.getSeconds()).padStart(2, "0");
+  return `${dt.getFullYear()}-${mo}-${da} ${hh}:${mm}:${ss}`;
+}
+
+function getDayGroupLabel(ts: number): string {
+  const dt = new Date(ts);
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+  const diffDays = Math.round((todayStart - targetStart) / 86400000);
+  const mo = String(dt.getMonth() + 1).padStart(2, "0");
+  const da = String(dt.getDate()).padStart(2, "0");
+  if (diffDays === 0) return `今天 · ${mo}-${da}`;
+  if (diffDays === 1) return `昨天 · ${mo}-${da}`;
+  return `${dt.getFullYear()}-${mo}-${da}`;
 }
 
 interface SubPresetMeta {
@@ -211,6 +242,7 @@ export function EditorView() {
 
   const addImportedMedia = useAppStore((s) => s.addImportedMedia);
   const appendAssetToTimeline = useAppStore((s) => s.appendAssetToTimeline);
+  const renameAssetInBin = useAppStore((s) => s.renameAssetInBin);
   const removeAssetFromBin = useAppStore((s) => s.removeAssetFromBin);
   const setPlayhead = useAppStore((s) => s.setPlayhead);
   const setIsPlaying = useAppStore((s) => s.setIsPlaying);
@@ -241,6 +273,12 @@ export function EditorView() {
   const [draftsCollapsed, setDraftsCollapsed] = useState(false);
   const [pendingDeleteAsset, setPendingDeleteAsset] = useState<MediaAsset | null>(null);
   const [deletingDisk, setDeletingDisk] = useState(false);
+
+  // 方案 A 素材库状态：筛选 / 排序 / 行内重命名
+  const [assetFilter, setAssetFilter] = useState<"all" | "recorded" | "local">("all");
+  const [assetSort, setAssetSort] = useState<"desc" | "asc">("desc");
+  const [renamingAssetId, setRenamingAssetId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const camVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -276,6 +314,51 @@ export function EditorView() {
     }
     return subtitles.find((s) => playhead >= s.start && playhead <= s.end) ?? null;
   }, [isPlaying, liveSubId, playhead, subtitles]);
+
+  // 方案 A：计算真实时间顺序号（#1, #2, #3 / 最新）并按日期分组
+  const mediaDisplayData = useMemo(() => {
+    const chrono = [...mediaBin].sort((a, b) => a.createdAt - b.createdAt);
+    const seqMap: Record<string, number> = {};
+    chrono.forEach((a, i) => {
+      seqMap[a.id] = i + 1;
+    });
+    const latestId = chrono[chrono.length - 1]?.id ?? null;
+
+    const filtered = mediaBin
+      .filter((a) => assetFilter === "all" || a.kind === assetFilter)
+      .sort((a, b) =>
+        assetSort === "desc" ? b.createdAt - a.createdAt : a.createdAt - b.createdAt,
+      );
+
+    const groups: { label: string; items: MediaAsset[] }[] = [];
+    const groupMap = new Map<string, MediaAsset[]>();
+    for (const item of filtered) {
+      const label = getDayGroupLabel(item.createdAt);
+      const bucket = groupMap.get(label);
+      if (bucket) {
+        bucket.push(item);
+      } else {
+        const next = [item];
+        groupMap.set(label, next);
+        groups.push({ label, items: next });
+      }
+    }
+
+    return { groups, seqMap, latestId, filteredCount: filtered.length };
+  }, [assetFilter, assetSort, mediaBin]);
+
+  const commitAssetRename = useCallback(
+    (assetId: string) => {
+      const clean = renameDraft.trim();
+      if (clean) {
+        renameAssetInBin(assetId, clean);
+        showToast(`已重命名为「${clean}」`);
+      }
+      setRenamingAssetId(null);
+      setRenameDraft("");
+    },
+    [renameAssetInBin, renameDraft, showToast],
+  );
 
   // 监听云端 ASR 进度事件
   useEffect(() => {
@@ -792,65 +875,190 @@ export function EditorView() {
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                      <span>全部素材（{mediaBin.length}）</span>
-                      <span>点击 + 轨 混剪</span>
-                    </div>
-                    {mediaBin.map((asset) => (
-                      <div
-                        key={asset.id}
-                        className="h-14 px-2.5 rounded-lg border border-white/[0.07] bg-[#191d28] flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
-                                asset.kind === "local"
-                                  ? "bg-amber-500/15 text-amber-300"
-                                  : "bg-sky-500/15 text-sky-300"
-                              }`}
-                            >
-                              {asset.kind === "local" ? "本地" : "录屏"}
-                            </span>
-                            <span className="text-xs text-slate-100 truncate">
-                              {asset.name}
-                            </span>
-                          </div>
-                          <div className="text-[10px] mono text-slate-500 mt-0.5 truncate">
-                            {fmtTime(asset.duration)} · {asset.width}×{asset.height}
-                            {asset.cameraPath ? " · 含摄像头轨" : ""}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
+                  <div className="space-y-2">
+                    {/* 方案 A：自定义哑光筛选 + 排序开关（无原生 select） */}
+                    <div className="flex items-center justify-between gap-1 text-[11px]">
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            ["all", `全部 ${mediaBin.length}`],
+                            ["recorded", "录屏"],
+                            ["local", "本地"],
+                          ] as const
+                        ).map(([k, label]) => (
                           <button
-                            onClick={() => revealInFinder(asset.videoPath).catch(() => {})}
-                            title="在访达中查看文件位置"
-                            className="h-7 w-7 rounded-md matte-btn flex items-center justify-center"
+                            key={k}
+                            type="button"
+                            onClick={() => setAssetFilter(k)}
+                            className={`h-6 px-2 rounded-md text-[10px] transition ${
+                              assetFilter === k
+                                ? "matte-btn-active font-medium"
+                                : "matte-btn text-slate-400"
+                            }`}
                           >
-                            <FolderOpen className="w-3.5 h-3.5 text-slate-400" />
+                            {label}
                           </button>
-                          <button
-                            onClick={() => setPendingDeleteAsset(asset)}
-                            title="移除素材或从磁盘移入废纸篓"
-                            className="h-7 w-7 rounded-md matte-btn flex items-center justify-center hover:text-red-400"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => {
-                              appendAssetToTimeline(asset.id);
-                              showToast(`已将「${asset.name}」追加到时间轴`);
-                            }}
-                            className="h-7 px-2 rounded-md matte-btn text-[11px] flex items-center gap-1"
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>轨</span>
-                          </button>
-                        </div>
+                        ))}
                       </div>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAssetSort((s) => (s === "desc" ? "asc" : "desc"))
+                        }
+                        title="按真实录制/导入时间切换先后顺序"
+                        className="h-6 px-2 rounded-md matte-btn text-[10px] mono shrink-0"
+                      >
+                        {assetSort === "desc" ? "最新 ↓" : "最早 ↑"}
+                      </button>
+                    </div>
+
+                    {mediaDisplayData.filteredCount === 0 ? (
+                      <div className="p-3 rounded-lg border border-dashed border-white/[0.08] text-center text-[11px] text-slate-500">
+                        当前筛选下暂无素材
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {mediaDisplayData.groups.map((grp) => (
+                          <div key={grp.label} className="space-y-1">
+                            <div className="px-1 flex items-center justify-between text-[10px] text-slate-400">
+                              <span className="font-medium">{grp.label}</span>
+                              <span className="mono text-slate-500">{grp.items.length} 段</span>
+                            </div>
+                            {grp.items.map((asset) => {
+                              const isLatest = asset.id === mediaDisplayData.latestId;
+                              const isRenaming = renamingAssetId === asset.id;
+                              return (
+                                <div
+                                  key={asset.id}
+                                  title={`${asset.name} · ${fmtFullDateTime(asset.createdAt)} · ${asset.width}×${asset.height}（双击快速加入时间轴）`}
+                                  onDoubleClick={() => {
+                                    if (isRenaming) return;
+                                    appendAssetToTimeline(asset.id);
+                                    showToast(`已将「${asset.name}」追加到时间轴`);
+                                  }}
+                                  className="group relative h-[54px] px-2.5 rounded-lg border border-white/[0.07] bg-[#191d28] hover:border-sky-400/40 flex flex-col justify-center overflow-hidden transition-colors cursor-pointer"
+                                >
+                                  {/* 第一行：类型标签 + 完整标题 + 顺序标号/最新 */}
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                                        asset.kind === "local"
+                                          ? "bg-amber-500/15 text-amber-300"
+                                          : "bg-sky-500/15 text-sky-300"
+                                      }`}
+                                    >
+                                      {asset.kind === "local" ? "本地" : "录屏"}
+                                    </span>
+                                    {isRenaming ? (
+                                      <input
+                                        type="text"
+                                        autoFocus
+                                        value={renameDraft}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onDoubleClick={(e) => e.stopPropagation()}
+                                        onChange={(e) => setRenameDraft(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter") commitAssetRename(asset.id);
+                                          if (e.key === "Escape") {
+                                            setRenamingAssetId(null);
+                                            setRenameDraft("");
+                                          }
+                                        }}
+                                        onBlur={() => commitAssetRename(asset.id)}
+                                        className="flex-1 min-w-0 h-5 px-1.5 rounded matte-input text-[11px]"
+                                      />
+                                    ) : (
+                                      <>
+                                        <span className="text-xs font-medium text-slate-100 truncate flex-1">
+                                          {asset.name}
+                                        </span>
+                                        <span
+                                          className={`mono text-[10px] shrink-0 ${
+                                            isLatest
+                                              ? "text-emerald-400 font-medium"
+                                              : "text-slate-500"
+                                          }`}
+                                        >
+                                          {isLatest
+                                            ? "最新"
+                                            : `#${mediaDisplayData.seqMap[asset.id]}`}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  {/* 第二行：时长 · 时刻 · 分辨率 · 含摄 */}
+                                  <div className="text-[10px] mono text-slate-400/90 mt-0.5 truncate">
+                                    {fmtTime(asset.duration)} · {fmtShortClock(asset.createdAt)} ·{" "}
+                                    {asset.width}×{asset.height}
+                                    {asset.cameraPath ? " · 含摄" : ""}
+                                  </div>
+
+                                  {/* 悬停浮层操作栏（绝对定位 + 透明度渐变，零布局晃动） */}
+                                  {!isRenaming && (
+                                    <div
+                                      style={{
+                                        background:
+                                          "linear-gradient(90deg, rgba(25,29,40,0) 0%, #191d28 24%, #191d28 100%)",
+                                      }}
+                                      className="absolute inset-y-0 right-0 pl-8 pr-1.5 flex items-center gap-1 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity duration-120"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setRenamingAssetId(asset.id);
+                                          setRenameDraft(asset.name);
+                                        }}
+                                        title="重命名素材"
+                                        className="h-7 w-7 rounded-md matte-btn flex items-center justify-center"
+                                      >
+                                        <Pencil className="w-3 h-3 text-slate-300" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          revealInFinder(asset.videoPath).catch(() => {});
+                                        }}
+                                        title="在访达中查看文件位置"
+                                        className="h-7 w-7 rounded-md matte-btn flex items-center justify-center"
+                                      >
+                                        <FolderOpen className="w-3.5 h-3.5 text-slate-300" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setPendingDeleteAsset(asset);
+                                        }}
+                                        title="移除素材或从磁盘移入废纸篓"
+                                        className="h-7 w-7 rounded-md matte-btn flex items-center justify-center hover:text-red-400"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          appendAssetToTimeline(asset.id);
+                                          showToast(`已将「${asset.name}」追加到时间轴`);
+                                        }}
+                                        title="追加到时间轴"
+                                        className="h-7 px-2 rounded-md matte-btn-active text-[11px] flex items-center gap-0.5 font-medium"
+                                      >
+                                        <Plus className="w-3 h-3" />
+                                        <span>轨</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </>

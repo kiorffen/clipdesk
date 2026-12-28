@@ -190,6 +190,7 @@ interface AppState {
   addImportedMedia: (reg: RegisteredMedia, autoAppend?: boolean) => void;
   addRecordedMedia: (reg: RegisteredRecording, autoAppend?: boolean) => void;
   appendAssetToTimeline: (assetId: string) => void;
+  renameAssetInBin: (assetId: string, name: string) => void;
   removeAssetFromBin: (assetId: string, alsoRemoveFromTimeline?: boolean) => void;
 
   setPlayhead: (sec: number, userSeek?: boolean) => void;
@@ -226,6 +227,63 @@ interface AppState {
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+const ASSET_NAMES_KEY = "clipdesk_asset_names_v1";
+
+function loadCustomAssetNames(): Record<string, string> {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(ASSET_NAMES_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function persistCustomAssetName(videoPath: string, name: string | null) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const map = loadCustomAssetNames();
+    if (name && name.trim()) {
+      map[videoPath] = name.trim();
+    } else {
+      delete map[videoPath];
+    }
+    localStorage.setItem(ASSET_NAMES_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+/** 从录屏目录/会话 ID（rec_YYYYMMDD_HHMMSS）解析真实录制时间戳 */
+function parseRecordingTimestamp(sessionId?: string, videoPath?: string): number | null {
+  const candidates = [sessionId ?? "", videoPath ?? ""];
+  for (const text of candidates) {
+    const m = text.match(/rec_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/);
+    if (m) {
+      const [, y, mo, d, h, mi, s] = m;
+      const dt = new Date(
+        Number(y),
+        Number(mo) - 1,
+        Number(d),
+        Number(h),
+        Number(mi),
+        Number(s),
+      );
+      if (!Number.isNaN(dt.getTime())) return dt.getTime();
+    }
+  }
+  return null;
+}
+
+/** 去掉冗余 ClipDesk_ 前缀，生成清晰易读的默认录屏标题（HH:MM:SS 录屏） */
+function formatRecordingTitle(ts: number): string {
+  const dt = new Date(ts);
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  const ss = String(dt.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss} 录屏`;
 }
 
 const DEFAULT_PIP: PipConfig = {
@@ -294,9 +352,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen, isPlaying: false }),
 
   addImportedMedia: (reg, autoAppend = true) => {
+    const existing = get().mediaBin.find((a) => a.videoPath === reg.metadata.path);
+    if (existing) {
+      if (autoAppend) get().appendAssetToTimeline(existing.id);
+      return;
+    }
+    const customNames = loadCustomAssetNames();
     const asset: MediaAsset = {
       id: makeId("asset"),
-      name: reg.metadata.fileName,
+      name: customNames[reg.metadata.path] || reg.metadata.fileName,
       kind: "local",
       videoPath: reg.metadata.path,
       streamUrl: reg.streamUrl,
@@ -320,9 +384,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (autoAppend) get().appendAssetToTimeline(existing.id);
       return;
     }
+    const recordedTs =
+      parseRecordingTimestamp(reg.bundle.sessionId, reg.screen.metadata.path) ??
+      Date.now();
+    const customNames = loadCustomAssetNames();
+    const displayName =
+      customNames[reg.screen.metadata.path] || formatRecordingTitle(recordedTs);
     const asset: MediaAsset = {
       id: makeId("rec"),
-      name: reg.bundle.name,
+      name: displayName,
       kind: "recorded",
       videoPath: reg.screen.metadata.path,
       streamUrl: reg.screen.streamUrl,
@@ -338,7 +408,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       fps: reg.screen.metadata.fps,
       hasAudio: Boolean(reg.bundle.micPath || reg.bundle.sysAudioPath || reg.screen.metadata.hasAudio),
       markers: reg.bundle.markers ?? [],
-      createdAt: Date.now(),
+      createdAt: recordedTs,
     };
     set((st) => ({ mediaBin: [asset, ...st.mediaBin] }));
     if (autoAppend) {
@@ -395,9 +465,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
+  renameAssetInBin: (assetId, name) => {
+    const clean = name.trim();
+    if (!clean) return;
+    const target = get().mediaBin.find((a) => a.id === assetId);
+    if (!target) return;
+    persistCustomAssetName(target.videoPath, clean);
+    set((st) => ({
+      mediaBin: st.mediaBin.map((a) =>
+        a.id === assetId ? { ...a, name: clean } : a,
+      ),
+      clips: st.clips.map((c) =>
+        c.videoPath === target.videoPath ? { ...c, name: clean } : c,
+      ),
+      draftRevision: st.draftRevision + 1,
+    }));
+  },
+
   removeAssetFromBin: (assetId, alsoRemoveFromTimeline = false) =>
     set((st) => {
       const target = st.mediaBin.find((a) => a.id === assetId);
+      if (target && alsoRemoveFromTimeline) {
+        persistCustomAssetName(target.videoPath, null);
+      }
       const nextBin = st.mediaBin.filter((a) => a.id !== assetId);
       if (!alsoRemoveFromTimeline || !target) {
         return { mediaBin: nextBin };
