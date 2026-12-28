@@ -8,3 +8,4 @@ src-tauri/bin/
 .DS_Store
 *.log
 *.dmg
+docs/promo/

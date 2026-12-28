@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bookmark, Pause, Play, Save, Scissors, Square } from "lucide-react";
 import {
   addRecordingMarker,
@@ -22,11 +22,26 @@ export function CapsuleWindow() {
   const [sourceLabel, setSourceLabel] = useState("屏幕录制");
   const [cropped, setCropped] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const wasRecordingRef = useRef(false);
 
+  // 胶囊窗口采用 hide/show 复用挂载，必须独立监听状态并在每次结束或重新开录时彻底复位
   useEffect(() => {
     document.documentElement.classList.add("capsule-mode");
     let unlisten: (() => void) | null = null;
     onRecordingStatus((ev) => {
+      if (!ev.recording) {
+        wasRecordingRef.current = false;
+        setStopping(false);
+        setPaused(false);
+        setElapsed(0);
+        setMicLevel(0);
+        setMarkerCount(0);
+        return;
+      }
+      if (!wasRecordingRef.current) {
+        wasRecordingRef.current = true;
+        setStopping(false);
+      }
       setElapsed(ev.elapsedSec);
       setPaused(ev.paused);
       setMicLevel(ev.micLevel);
@@ -37,17 +52,20 @@ export function CapsuleWindow() {
       unlisten = fn;
     });
 
-    // 兜底本地秒表递增，避免静音或无麦克风时计时器跳动不平滑
-    const timer = setInterval(() => {
-      setElapsed((prev) => (paused ? prev : prev + 1));
-    }, 1000);
-
     return () => {
-      clearInterval(timer);
       unlisten?.();
       document.documentElement.classList.remove("capsule-mode");
     };
-  }, [paused]);
+  }, []);
+
+  // 兜底本地秒表递增，避免静音或无麦克风时计时器跳动不平滑（独立 effect，避免暂停切换重订阅事件）
+  useEffect(() => {
+    if (paused || stopping) return;
+    const timer = setInterval(() => {
+      setElapsed((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [paused, stopping]);
 
   const handlePause = async () => {
     try {
@@ -72,7 +90,9 @@ export function CapsuleWindow() {
     setStopping(true);
     try {
       await stopScreenRecording(action);
-    } catch {
+    } finally {
+      // 无论成功隐藏还是异常失败，都复位 stopping，防止下次复用胶囊窗口时按钮永久卡在「保存中...」
+      wasRecordingRef.current = false;
       setStopping(false);
     }
   };
@@ -147,7 +167,7 @@ export function CapsuleWindow() {
           <button
             onClick={() => handleStop("save")}
             disabled={stopping}
-            title="自动保存文件并留在录制页继续录下一段"
+            title="结束当前录制并独立存入素材库，回到录制页准备录下一段（与「暂停」不同：会生成一个单独视频文件）"
             className="h-7 px-2.5 rounded-full matte-btn flex items-center gap-1 text-[11px]"
           >
             <Save className="w-3 h-3 text-sky-400" />

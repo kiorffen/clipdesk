@@ -335,9 +335,9 @@ pub async fn stop_screen_recording(
     media_server: State<'_, MediaServer>,
     action: String,
 ) -> Result<RegisteredRecording, String> {
-    let bundle = capture_mgr.stop_recording(&app).await?;
+    let stop_result = capture_mgr.stop_recording(&app).await;
 
-    // 隐藏悬浮胶囊并恢复主窗口
+    // 无论后续探测是否成功，都先隐藏悬浮胶囊并恢复主窗口，避免卡死在录制胶囊界面
     if let Some(cap_win) = app.get_webview_window("capsule") {
         let _ = cap_win.hide();
     }
@@ -345,6 +345,8 @@ pub async fn stop_screen_recording(
         let _ = main_win.show();
         let _ = main_win.set_focus();
     }
+
+    let bundle = stop_result?;
 
     let screen_pb = PathBuf::from(&bundle.screen_path);
     let metadata = ffmpeg::probe_media(&screen_pb).await?;
